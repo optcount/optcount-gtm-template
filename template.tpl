@@ -44,6 +44,14 @@ ___TEMPLATE_PARAMETERS___
     "help": "The key of this website in OptCount: Sites, the website, Install."
   },
   {
+    "type": "CHECKBOX",
+    "name": "consentMode",
+    "checkboxText": "OptCount sets Google Consent Mode",
+    "simpleValueType": true,
+    "defaultValue": true,
+    "help": "Ticked, this tag sets the Consent Mode defaults and sends every choice to Google's tags. Untick it only when something else in this container or on the website already sets Consent Mode: the tag then only collects consent. The choice still goes into the data layer as optcount_consent_update, for your own triggers. The settings below apply only while it is ticked."
+  },
+  {
     "type": "GROUP",
     "name": "regionsGroup",
     "displayName": "Consent defaults by region",
@@ -215,6 +223,13 @@ ___TEMPLATE_PARAMETERS___
         "help": "Without rows, every visitor starts with everything denied except security storage. Add a row only for regions that should start differently.",
         "newRowButtonText": "Add a region"
       }
+    ],
+    "enablingConditions": [
+      {
+        "paramName": "consentMode",
+        "paramValue": true,
+        "type": "EQUALS"
+      }
     ]
   },
   {
@@ -237,7 +252,14 @@ ___TEMPLATE_PARAMETERS___
         ]
       }
     ],
-    "help": "How long Google's tags wait for a consent update before they act on the default."
+    "help": "How long Google's tags wait for a consent update before they act on the default.",
+    "enablingConditions": [
+      {
+        "paramName": "consentMode",
+        "paramValue": true,
+        "type": "EQUALS"
+      }
+    ]
   },
   {
     "type": "CHECKBOX",
@@ -245,7 +267,14 @@ ___TEMPLATE_PARAMETERS___
     "checkboxText": "Redact ads data",
     "simpleValueType": true,
     "defaultValue": false,
-    "help": "While ad storage is denied, Google's ad tags send no click identifiers."
+    "help": "While ad storage is denied, Google's ad tags send no click identifiers.",
+    "enablingConditions": [
+      {
+        "paramName": "consentMode",
+        "paramValue": true,
+        "type": "EQUALS"
+      }
+    ]
   },
   {
     "type": "CHECKBOX",
@@ -253,7 +282,14 @@ ___TEMPLATE_PARAMETERS___
     "checkboxText": "URL passthrough",
     "simpleValueType": true,
     "defaultValue": false,
-    "help": "Passes ad click information through links while cookies are denied."
+    "help": "Passes ad click information through links while cookies are denied.",
+    "enablingConditions": [
+      {
+        "paramName": "consentMode",
+        "paramValue": true,
+        "type": "EQUALS"
+      }
+    ]
   }
 ]
 
@@ -316,6 +352,11 @@ const validKey = (k) => {
 };
 const KEY = validKey(data.siteKey) ? data.siteKey : '';
 
+// "OptCount sets Google Consent Mode" (1.1.0). Unticked, the tag only collects consent: no set command, no default,
+// no update (the choice still goes into the data layer as optcount_consent_update). A tag saved before 1.1.0 has no
+// value for it, which is ticked.
+const MODE = data.consentMode !== false;
+
 // An empty or unreadable wait time is the install code's 500 milliseconds.
 let wait = makeNumber(data.waitForUpdate);
 if (getType(data.waitForUpdate) === 'undefined' || data.waitForUpdate === '' || getType(wait) !== 'number' ||
@@ -338,15 +379,15 @@ const signals = (c) => {
 };
 
 // 3. Google's ad settings, when ticked.
-if (data.adsDataRedaction === true) {
+if (MODE && data.adsDataRedaction === true) {
   gtagSet({ads_data_redaction: true});
 }
-if (data.urlPassthrough === true) {
+if (MODE && data.urlPassthrough === true) {
   gtagSet({url_passthrough: true});
 }
 
 // 4. Defaults: one per usable region row (a row without a region code is ignored), then the general one.
-const rows = getType(data.regions) === 'array' ? data.regions : [];
+const rows = MODE && getType(data.regions) === 'array' ? data.regions : [];
 for (let i = 0; i < rows.length; i++) {
   const row = rows[i];
   if (getType(row) !== 'object') {
@@ -371,9 +412,11 @@ for (let i = 0; i < rows.length; i++) {
   regional.wait_for_update = wait;
   setDefaultConsentState(regional);
 }
-const defaults = signals(null);
-defaults.wait_for_update = wait;
-setDefaultConsentState(defaults);
+if (MODE) {
+  const defaults = signals(null);
+  defaults.wait_for_update = wait;
+  setDefaultConsentState(defaults);
+}
 
 // 5. The stored choice, by the bootstrap's rule (docs/banner-contract.md §3): the newest record of this site's key
 // that has a choice and a time above 0 and less than five minutes ahead. Global Privacy Control cannot be read here
@@ -408,7 +451,9 @@ if (stored) {
 
 // 6. A stored choice: the update at once, and the event the banner script pushes when a choice is made.
 if (granted) {
-  updateConsentState(signals(granted));
+  if (MODE) {
+    updateConsentState(signals(granted));
+  }
   createQueue('dataLayer')({event: 'optcount_consent_update', optcount_consent: granted});
 }
 
@@ -418,7 +463,9 @@ setInWindow('optcount', {
   consent: stored,
   granted: granted,
   signal: (c) => {
-    updateConsentState(signals(c));
+    if (MODE) {
+      updateConsentState(signals(c));
+    }
   }
 }, true);
 
@@ -1089,10 +1136,49 @@ scenarios:
     });
     assertThat(pushed).isEqualTo([]);
     assertApi('gtmOnSuccess').wasCalled();
+- name: Unticked, the tag sets no Consent Mode but still restores and pushes the choice
+  code: |-
+    mockData.consentMode = false;
+    mockData.adsDataRedaction = true;
+    mockData.urlPassthrough = true;
+    mockData.regions = [
+      {region: 'US-CA', ad_storage: 'granted', ad_user_data: 'granted', ad_personalization: 'granted',
+        analytics_storage: 'granted', functionality_storage: 'granted', personalization_storage: 'granted',
+        security_storage: 'granted'}
+    ];
+    let handOver;
+    mock('setInWindow', (key, value, override) => {
+      if (key === 'optcount') {
+        handOver = value;
+      }
+      return true;
+    });
+    mock('getCookieValues', (name) => {
+      return name === '__Host-optcount_consent' ? [ownRecord] : [];
+    });
+
+    runCode(mockData);
+
+    assertApi('gtagSet').wasNotCalled();
+    assertApi('setDefaultConsentState').wasNotCalled();
+    assertApi('updateConsentState').wasNotCalled();
+    assertThat(pushed).isEqualTo([{
+      event: 'optcount_consent_update',
+      optcount_consent: {preferences: false, statistics: true, marketing: true}
+    }]);
+    assertThat(handOver.granted).isEqualTo({preferences: false, statistics: true, marketing: true});
+    handOver.signal({preferences: true, statistics: true, marketing: true});
+    assertApi('updateConsentState').wasNotCalled();
+    assertThat(loaded).isEqualTo([
+      'https://cdn.optcount.com/s/oc_abcdefghijklmnopqrstuvwx/config.js',
+      'https://cdn.optcount.com/optcount.js'
+    ]);
+    assertApi('gtmOnSuccess').wasCalled();
 setup: |-
   // Field values as a customer would enter them; each scenario changes what it tests.
   const mockData = {
     siteKey: 'oc_abcdefghijklmnopqrstuvwx',
+    consentMode: true,
     regions: [],
     waitForUpdate: '500',
     adsDataRedaction: false,
@@ -1133,5 +1219,5 @@ setup: |-
 
 ___NOTES___
 
-OptCount Cookie Consent 1.0.0. Built by bin/gtm-template-build.php from gtm-template/src.
+OptCount Cookie Consent 1.1.0. Built by bin/gtm-template-build.php from gtm-template/src.
 Fire it on Consent Initialization - All Pages. https://optcount.com/google-tag-manager/
