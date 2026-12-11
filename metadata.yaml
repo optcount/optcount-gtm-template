@@ -1,8 +1,6 @@
 homepage: "https://optcount.com/google-tag-manager/"
 documentation: "https://optcount.com/help/google-tag-manager/"
-# The Template Gallery reads one entry per release here: the commit sha of that release in the template's public
-# repository, and its change notes. There is no repository yet, so there is no sha: the first entry is added when the
-# repository exists, for example:
-#   - sha: <commit sha of 1.0.0>
-#     changeNotes: First version.
-versions: []
+versions:
+  # Latest version
+  - sha: 1be8e7d11fa697be280c6acddd900d28a57a6cab
+    changeNotes: First version.
