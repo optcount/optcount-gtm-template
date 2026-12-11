@@ -2,5 +2,7 @@ homepage: "https://optcount.com/google-tag-manager/"
 documentation: "https://optcount.com/help/google-tag-manager/"
 versions:
   # Latest version
+  - sha: d871e91b7ebaaea1a7e8b3145eed4814422c1d7c
+    changeNotes: New "OptCount sets Google Consent Mode" checkbox, ticked by default. Untick it when something else already sets Consent Mode; the tag then only collects consent and pushes the choice into the data layer. Tags saved with 1.0.0 work as before.
   - sha: 1be8e7d11fa697be280c6acddd900d28a57a6cab
     changeNotes: First version.
